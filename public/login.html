@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TelaZ · Entrar</title>
+<style>
+:root{--d0:#1e1f22;--d2:#313338;--tx:#f2f3f5;--mu:#a3a9b3;--ac:#46d9c8}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--d2);color:var(--tx);font:14px/1.5 "gg sans","Segoe UI",system-ui,sans-serif}
+.bezel{position:relative;width:100%;max-width:380px;padding:10px;border-radius:16px;background:linear-gradient(150deg,#2d2f34,#15161a);box-shadow:0 0 0 1px #000a,inset 0 1px 0 #ffffff14,0 12px 32px #0007}
+.bezel::after{content:"";position:absolute;right:20px;bottom:3px;width:5px;height:5px;border-radius:50%;background:var(--ac);box-shadow:0 0 6px var(--ac)}
+.glass{position:relative;display:flex;flex-direction:column;gap:12px;padding:24px;overflow:hidden;border-radius:8px;background:#0b0c0e;box-shadow:inset 0 0 36px #46d9c814,inset 0 0 0 1px #ffffff0d}
+.glass::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,#ffffff0a,#fff0 34%)}
+h1{margin:0;font-size:26px}p{margin:0;color:var(--mu)}
+a{display:block;padding:11px 14px;border-radius:6px;background:var(--ac);color:#04231f;font-weight:700;text-align:center;text-decoration:none}
+a:hover{filter:brightness(1.08)}a:focus-visible{outline:2px solid var(--tx);outline-offset:2px}
+#err{color:#ff8a8d}
+</style>
+</head>
+<body>
+<div class="bezel"><div class="glass">
+  <h1>TelaZ</h1>
+  <p id="msg">Entre com sua conta do Discord para ver e compartilhar telas.</p>
+  <a id="in" href="/login">Entrar com Discord</a>
+  <p id="err"></p>
+</div></div>
+<script>
+const q = new URLSearchParams(location.search), sala = q.get('sala');
+if (sala) {
+  document.getElementById('in').href = '/login?sala=' + encodeURIComponent(sala);
+  document.getElementById('msg').textContent = 'Você foi convidado para uma sala. Entre com o Discord para continuar.';
+}
+document.getElementById('err').textContent = q.get('erro') || '';
+</script>
+</body>
+</html>
