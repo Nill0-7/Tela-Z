@@ -3,60 +3,90 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Telaz</title>
+<title>TelaZ</title>
 <style>
-:root{--bg:#161a20;--panel:#1f242d;--line:#2d3440;--tx:#e6e9ee;--mu:#8e98a8;--sel:#4cc9b0;--live:#ff4d4f}
+:root{--d0:#1e1f22;--d1:#2b2d31;--d2:#313338;--d3:#3f4147;--tx:#f2f3f5;--mu:#a3a9b3;--ac:#46d9c8;--live:#f23f43}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-#app{display:flex;flex-direction:column;gap:10px;padding:10px;min-height:100vh;background:var(--bg)}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px}
-button,input[type=text]{font:inherit;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:7px 12px;background:#262c37}
-button{cursor:pointer}button:hover{border-color:var(--mu)}
-button:focus-visible,input:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
-button.on{background:var(--sel);border-color:var(--sel);color:#06231f}
-button.live{background:var(--live);border-color:var(--live);color:#fff}
-#join{max-width:340px;margin:10vh auto 0;display:flex;flex-direction:column;gap:10px}
-#join h1{margin:0 0 4px;font-size:22px}
-#room{display:none;flex-direction:column;gap:10px}
-.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sp{flex:1}
-.src{display:grid;grid-template-columns:auto 1fr 90px;gap:10px;align-items:center;padding:5px 0;border-top:1px solid var(--line)}
-.src label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.src input[type=checkbox]:disabled+label{color:var(--mu)}
-#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:8px}
-.tile{position:relative;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:16/9}
+body{margin:0;background:var(--d2);color:var(--tx);font:14px/1.4 "gg sans","Segoe UI",system-ui,sans-serif}
+button,input[type=text]{font:inherit;color:var(--tx);border:0;border-radius:6px;padding:8px 14px;background:var(--d3)}
+button{cursor:pointer;font-weight:600}button:hover:not(:disabled){background:#4c4f57}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.on{background:var(--ac);color:#04231f}button.live,button.danger{background:var(--live);color:#fff}
+input[type=text]{background:var(--d0)}
+h3{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--mu)}
+small,#why,#note,#empty{color:var(--mu)}
+#app{min-height:100vh;background:var(--d2)}
+/* moldura de monitor: efeitos bem sutis, nunca por cima dos controles */
+.bezel{position:relative;padding:10px;border-radius:16px;background:linear-gradient(150deg,#2d2f34,#15161a);box-shadow:0 0 0 1px #000a,inset 0 1px 0 #ffffff14,0 12px 32px #0007}
+.bezel::after{content:"";position:absolute;right:20px;bottom:3px;width:5px;height:5px;border-radius:50%;background:var(--ac);box-shadow:0 0 6px var(--ac)}
+.glass{position:relative;flex:1;display:flex;min-height:0;overflow:hidden;border-radius:8px;background:#0b0c0e;box-shadow:inset 0 0 36px #46d9c814,inset 0 0 0 1px #ffffff0d}
+.glass::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,#ffffff0a,#fff0 34%)}
+#join{max-width:360px;margin:12vh auto 0}
+#join .glass{flex-direction:column;gap:10px;padding:22px}
+#join h1{margin:0 0 2px;font-size:24px}
+#room{display:none;grid-template-columns:270px 1fr;height:100vh}
+#side{display:flex;flex-direction:column;gap:12px;padding:12px;overflow:auto;background:var(--d1)}
+#side section{background:var(--d0);border-radius:8px;padding:10px}
+.brand{display:flex;align-items:center;gap:8px;font-size:18px;font-weight:700}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--ac);box-shadow:0 0 8px var(--ac)}
+main{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px}
+#monitor{flex:1;min-height:260px;display:flex}
+#grid{flex:1;display:grid;gap:8px;padding:8px;overflow:auto;align-content:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+#empty{display:none;position:absolute;inset:0;align-items:center;justify-content:center;padding:20px;text-align:center}
+#grid:empty~#empty{display:flex}
+.tile{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:6px;background:#000}
 .tile video{width:100%;height:100%;object-fit:contain}
-.tile span{position:absolute;left:8px;bottom:8px;background:#000b;padding:2px 8px;border-radius:4px;font-size:12px}
-small,#ph{color:var(--mu)}
-#ph{padding:20px;text-align:center}
+.tile span{position:absolute;left:8px;bottom:8px;padding:2px 8px;border-radius:4px;background:#000b;font-size:12px}
+#dock{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:8px;border-radius:10px;background:var(--d1)}
+.bar{display:flex;align-items:center;gap:8px}.sp{flex:1}
+.src{display:grid;grid-template-columns:auto 1fr 80px;gap:8px;align-items:center;padding:5px 0;border-top:1px solid var(--d3)}
+.src label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src input:disabled+label{color:var(--mu)}
+#mlist label{display:block;padding:2px 0}
+#ph{padding:20px;text-align:center;color:var(--mu)}
+@media(max-width:760px){#room{grid-template-columns:1fr;height:auto}#side{order:2}#monitor{min-height:220px}}
 </style>
 </head>
 <body>
 <p id="ph" hidden>Janela flutuante ativa. Feche-a para voltar para cá.</p>
 
 <div id="app">
-  <div id="join" class="panel">
-    <h1>Telaz</h1>
-    <input id="name" type="text" placeholder="Seu nome" maxlength="30">
+  <div id="join" class="bezel"><div class="glass">
+    <h1>TelaZ</h1>
+    <small id="who">Confirmando sua conta...</small>
     <input id="code" type="text" placeholder="Código da sala" maxlength="40">
-    <button id="gen">Gerar código novo</button>
     <button id="go" class="on">Entrar na sala</button>
+    <button id="make">Criar sala nova</button>
+    <button id="logout">Trocar de conta</button>
     <small id="err"></small>
-  </div>
+  </div></div>
 
   <div id="room">
-    <div class="panel bar">
-      <b id="rc"></b><button id="copy">Copiar link</button><span class="sp"></span>
-      <button id="scr">Compartilhar tela</button>
-      <button id="cam">Ligar câmera</button>
-      <button id="fl">Janela flutuante</button>
-      <button id="out">Sair</button>
-    </div>
-    <div class="panel">
-      <div class="bar"><b>Áudio que eu envio</b><span class="sp"></span><button id="all">Capturar tudo</button></div>
-      <div id="srcs"></div>
-      <small><input type="checkbox" id="proc"> Filtros de voz (eco e ruído): útil só para microfone. Use fone para evitar eco.</small>
-    </div>
-    <div id="grid"></div>
+    <aside id="side">
+      <div class="brand"><span class="dot"></span>TelaZ</div>
+      <section><h3>Sala</h3><div class="bar"><b id="rc"></b><span class="sp"></span><button id="copy">Copiar link</button></div></section>
+      <section id="modes"><h3>Áudio ao compartilhar a tela</h3><div id="mlist"></div><small id="mhint"></small></section>
+      <section>
+        <div class="bar"><h3>Áudio que eu envio</h3><span class="sp"></span><button id="all">Capturar tudo</button></div>
+        <div id="srcs"></div>
+        <small><label><input type="checkbox" id="proc"> Filtros de voz (eco e ruído), só para microfone. Use fone para evitar eco.</label></small>
+      </section>
+    </aside>
+    <main>
+      <div id="monitor" class="bezel"><div class="glass">
+        <div id="grid"></div>
+        <div id="empty">Ninguém está transmitindo. Compartilhe sua tela ou ligue a câmera.</div>
+      </div></div>
+      <p id="why" hidden></p><p id="note" hidden></p>
+      <div id="dock">
+        <button id="scr">Compartilhar tela</button>
+        <button id="cam">Ligar câmera</button>
+        <button id="fl">Janela flutuante</button>
+        <button id="end" class="danger" hidden>Encerrar sala</button>
+        <button id="out">Sair</button>
+      </div>
+    </main>
   </div>
 </div>
 <div id="audios" hidden></div>
@@ -64,47 +94,65 @@ small,#ph{color:var(--mu)}
 <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.9.0/dist/livekit-client.umd.js"></script>
 <script>
 const { Room, RoomEvent, Track, AudioPresets } = LivekitClient;
-const app = document.getElementById('app'), aud = document.getElementById('audios'), ph = document.getElementById('ph');
-const $ = id => app.querySelector('#' + id);           // continua achando os elementos depois de mover para a janela flutuante
-const fail = e => alert(e.message || e);
+const app = document.getElementById('app'), sound = document.getElementById('audios'), ph = document.getElementById('ph');
+const $ = id => app.querySelector('#' + id);            // continua achando os elementos na janela flutuante
+const say = (t, ms = 10000) => { const n = $('note'); n.textContent = t || ''; n.hidden = !t; clearTimeout(say.t); if (t) say.t = setTimeout(() => say(''), ms); };
+const fail = e => say(e.message || String(e));
 let room, ctx, dest, pip, screen = null, devs = [];
-const srcs = new Map();                                // id -> { n, g, stream }
+const srcs = new Map();                                 // id -> { n, g, stream }
+
+/* ---------- o que este navegador consegue fazer ---------- */
+const md = navigator.mediaDevices, ua = navigator.userAgent;
+const mobile = /Android|iPhone|iPad|iPod/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+const canShare = typeof md?.getDisplayMedia === 'function';       // celulares não têm essa função
+const canTab = canShare && !mobile && /Chrome\/|Edg\//.test(ua);   // áudio de aba: Chrome e Edge no computador
+const canSys = canTab && /Windows|CrOS/.test(ua);                  // áudio do sistema: só Windows e ChromeOS
+const why = canShare ? '' : !md ? 'Abra o TelaZ por um endereço https:// para liberar tela, câmera e microfone.'
+  : mobile ? 'Celulares ainda não deixam sites transmitirem a tela. Por aqui você assiste aos outros e pode usar a câmera.'
+  : 'Este navegador não consegue transmitir a tela. Use o Chrome ou o Edge no computador.';
 
 const q = new URLSearchParams(location.search);
 $('code').value = q.get('sala') || '';
-$('name').value = localStorage.getItem('telaz-nome') || '';
-const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
-$('gen').onclick = () => $('code').value = rnd();
+fetch('/me').then(r => r.ok ? r.json() : Promise.reject()).then(m => $('who').textContent = 'Conectado como ' + m.name).catch(() => location.reload());
+const authed = r => { if (r.status === 401) { location.reload(); throw new Error('Sessão expirada.'); } return r; };
 
-/* ---------- entrar na sala ---------- */
-$('go').onclick = async () => {
-  const name = $('name').value.trim() || 'Anônimo';
-  const code = ($('code').value.trim() || rnd()).toLowerCase().replace(/[^\w-]/g, '');
+/* ---------- criar e entrar ---------- */
+$('make').onclick = async () => {
   try {
-    localStorage.setItem('telaz-nome', name);
+    const r = authed(await fetch('/room', { method: 'POST' })), j = await r.json();
+    if (!r.ok) throw new Error(j.error); join(j.code);
+  } catch (e) { $('err').textContent = e.message; }
+};
+$('go').onclick = () => {
+  const c = $('code').value.trim().toLowerCase().replace(/[^\w-]/g, '');
+  c ? join(c) : $('err').textContent = 'Digite o código da sala ou crie uma sala nova.';
+};
+async function join(code) {
+  try {
+    const r = authed(await fetch('/token?room=' + code)), j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Não consegui entrar na sala.');
     ctx = new AudioContext(); await ctx.resume();
-    dest = ctx.createMediaStreamDestination();          // todo o áudio que eu envio passa por aqui
-    const r = await fetch(`/token?room=${code}&name=${encodeURIComponent(name)}`);
-    if (!r.ok) throw new Error('Não consegui gerar o token. Veja as variáveis do servidor.');
-    const { token, url } = await r.json();
+    dest = ctx.createMediaStreamDestination();           // todo o áudio que eu envio passa por aqui
     room = new Room({ adaptiveStream: true, dynacast: true });
     room.on(RoomEvent.TrackSubscribed, add)
         .on(RoomEvent.TrackUnsubscribed, del)
         .on(RoomEvent.LocalTrackPublished, p => p.source === Track.Source.Camera && add(p.track, p, room.localParticipant))
         .on(RoomEvent.LocalTrackUnpublished, p => del(p.track, p))
         .on(RoomEvent.Disconnected, () => location.reload());
-    await room.connect(url, token);
+    await room.connect(j.url, j.token);
     await room.startAudio();
     await room.localParticipant.publishTrack(dest.stream.getAudioTracks()[0], {
-      source: Track.Source.Microphone, name: 'mix', dtx: false, audioPreset: AudioPresets.musicHighQualityStereo,
-    });
+      source: Track.Source.Microphone, name: 'mix', dtx: false, audioPreset: AudioPresets.musicHighQualityStereo });
     history.replaceState(0, '', '?sala=' + code);
-    app.dataset.code = code; $('rc').textContent = 'Sala ' + code;
-    $('join').style.display = 'none'; $('room').style.display = 'flex';
-    await loadDevices();
+    app.dataset.code = code; $('rc').textContent = code; $('end').hidden = !j.owner;
+    $('join').style.display = 'none'; $('room').style.display = 'grid';
+    if (why) { $('why').textContent = why; $('why').hidden = false; $('scr').disabled = true; }
+    renderModes(); await loadDevices();
   } catch (e) { $('err').textContent = 'Erro: ' + (e.message || e); }
-};
+}
 $('out').onclick = () => room.disconnect();
+$('end').onclick = () => confirm('Encerrar a sala para todos?') && fetch('/room/end?code=' + app.dataset.code, { method: 'POST' });
+$('logout').onclick = async () => { await fetch('/logout', { method: 'POST' }); location.reload(); };
 $('copy').onclick = async () => {
   await navigator.clipboard.writeText(location.origin + location.pathname + '?sala=' + app.dataset.code);
   $('copy').textContent = 'Link copiado'; setTimeout(() => $('copy').textContent = 'Copiar link', 1500);
@@ -112,7 +160,7 @@ $('copy').onclick = async () => {
 
 /* ---------- vídeo dos outros (tela e câmera) ---------- */
 function add(t, pub, p) {
-  if (t.kind === 'audio') { if (!p.isLocal) aud.append(t.attach()); return; }
+  if (t.kind === 'audio') { if (!p.isLocal) sound.append(t.attach()); return; }
   const d = document.createElement('div'); d.className = 'tile'; d.id = 't' + pub.trackSid;
   const v = t.attach(); v.autoplay = true; v.playsInline = true;
   const l = document.createElement('span');
@@ -120,9 +168,21 @@ function add(t, pub, p) {
   d.append(v, l); d.ondblclick = () => d.requestFullscreen?.();
   $('grid').append(d);
 }
-function del(t, pub) {
-  t?.detach()?.forEach(e => e.remove());
-  $('t' + pub.trackSid)?.remove();
+function del(t, pub) { t?.detach()?.forEach(e => e.remove()); $('t' + pub.trackSid)?.remove(); }
+
+/* ---------- escolha do áudio da transmissão (só o que funciona aqui) ---------- */
+const MODES = { none: 'Sem áudio', tab: 'Áudio de uma aba do navegador', sys: 'Áudio do sistema inteiro' };
+const HINTS = {
+  tab: 'Na janela que abrir, escolha "Aba" e marque "Compartilhar áudio da aba".',
+  sys: 'Na janela que abrir, escolha "Tela inteira" e marque "Compartilhar áudio do sistema".' };
+const mode = () => app.querySelector('input[name=mode]:checked')?.value || 'none';
+function renderModes() {
+  $('modes').hidden = !canShare; if (!canShare) return;
+  const ids = ['none', canTab && 'tab', canSys && 'sys'].filter(Boolean), first = canSys ? 'sys' : canTab ? 'tab' : 'none';
+  $('mlist').innerHTML = ids.map(k => `<label><input type="radio" name="mode" value="${k}" ${k === first ? 'checked' : ''}> ${MODES[k]}</label>`).join('');
+  const hint = () => $('mhint').textContent = (HINTS[mode()] || '') + (!canSys && !mobile
+    ? ' O som do computador inteiro aqui só entra por um dispositivo de áudio virtual (BlackHole no Mac, VB-Cable no Windows, monitor do PipeWire no Linux): marque-o na lista abaixo.' : '');
+  app.querySelectorAll('input[name=mode]').forEach(r => r.onchange = hint); hint();
 }
 
 /* ---------- mixer de áudio ---------- */
@@ -137,16 +197,17 @@ function unlink(id) {
   srcs.delete(id);
 }
 async function loadDevices() {
-  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); } catch {}
-  devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'communications');
+  if (md) {
+    try { (await md.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); } catch {}
+    devs = (await md.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'communications');
+  }
   renderRows();
 }
-navigator.mediaDevices.ondevicechange = () => room && loadDevices();
-
+if (md) md.ondevicechange = () => room && loadDevices();
 function renderRows() {
   const box = $('srcs'); box.innerHTML = '';
   devs.forEach(d => row(box, d.deviceId, d.label || 'Entrada de áudio'));
-  row(box, 'screen', screen?.audio ? 'Áudio da tela ou aba' : 'Áudio da tela ou aba (marque "compartilhar áudio" ao iniciar a tela)');
+  if (canShare) row(box, 'screen', screen?.audio ? 'Áudio da transmissão de tela' : 'Áudio da transmissão de tela (aparece ao compartilhar com áudio)');
 }
 function row(box, id, label) {
   const r = document.createElement('div'); r.className = 'src';
@@ -160,38 +221,35 @@ function row(box, id, label) {
     try {
       if (!cb.checked) return unlink(id);
       if (id === 'screen') link(id, screen.audio);
-      else {
-        const p = $('proc').checked;
-        link(id, await navigator.mediaDevices.getUserMedia({ audio: {
-          deviceId: { exact: id }, channelCount: 2, echoCancellation: p, noiseSuppression: p, autoGainControl: p } }));
-      }
+      else { const p = $('proc').checked;
+        link(id, await md.getUserMedia({ audio: { deviceId: { exact: id }, channelCount: 2, echoCancellation: p, noiseSuppression: p, autoGainControl: p } })); }
       srcs.get(id).g.gain.value = +sl.value;
     } catch (e) { cb.checked = false; fail(e); }
   };
   r.append(cb, lb, sl); box.append(r);
 }
-$('all').onclick = async () => {                        // liga tudo; se já estiver tudo ligado, desliga tudo
-  const cbs = [...$('srcs').querySelectorAll('input[type=checkbox]:not(:disabled)')];
-  const all = cbs.every(c => c.checked);
+$('all').onclick = async () => {                         // liga tudo; se já estiver tudo ligado, desliga tudo
+  const cbs = [...$('srcs').querySelectorAll('input[type=checkbox]:not(:disabled)')], all = cbs.every(c => c.checked);
   for (const c of cbs) if (c.checked === all) { c.checked = !all; await c.onchange(); }
 };
 
 /* ---------- compartilhar tela e câmera ---------- */
 $('scr').onclick = async () => {
   if (screen) return stopScreen();
+  const m = mode(), raw = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const surface = { tab: 'browser', sys: 'monitor' }[m];
   try {
-    const s = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 30 },
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      systemAudio: 'include', windowAudio: 'system', selfBrowserSurface: 'exclude' });
+    const s = await md.getDisplayMedia({
+      video: { frameRate: 30, ...(surface && { displaySurface: surface }) }, audio: m === 'none' ? false : raw,
+      systemAudio: m === 'sys' ? 'include' : 'exclude', windowAudio: 'system', selfBrowserSurface: 'exclude' });
     const v = s.getVideoTracks()[0], a = s.getAudioTracks();
     v.contentHint = 'motion'; v.onended = stopScreen;
     await room.localParticipant.publishTrack(v, {
       source: Track.Source.ScreenShare, name: 'tela', videoEncoding: { maxBitrate: 6e6, maxFramerate: 30 } });
     screen = { v, audio: a.length ? new MediaStream(a) : null };
     if (screen.audio) link('screen', screen.audio);
-    $('scr').textContent = 'Parar tela'; $('scr').className = 'live';
-    renderRows();
+    else if (m !== 'none') say('A tela está no ar, mas sem som: faltou marcar "Compartilhar áudio" na janela de seleção. Pare e compartilhe de novo.');
+    $('scr').textContent = 'Parar tela'; $('scr').className = 'live'; renderRows();
   } catch (e) { if (e.name !== 'NotAllowedError') fail(e); }
 };
 async function stopScreen() {
@@ -199,8 +257,7 @@ async function stopScreen() {
   const s = screen; screen = null; unlink('screen');
   try { await room.localParticipant.unpublishTrack(s.v); } catch {}
   s.v.stop(); s.audio?.getTracks().forEach(t => t.stop());
-  $('scr').textContent = 'Compartilhar tela'; $('scr').className = '';
-  renderRows();
+  $('scr').textContent = 'Compartilhar tela'; $('scr').className = ''; renderRows();
 }
 $('cam').onclick = async () => {
   const on = !room.localParticipant.isCameraEnabled;
@@ -213,7 +270,7 @@ $('cam').onclick = async () => {
 /* ---------- janela flutuante (sempre no topo) ---------- */
 $('fl').onclick = async () => {
   if (pip) return pip.close();
-  if (!('documentPictureInPicture' in window)) return alert('A janela flutuante precisa do Chrome ou Edge 116 ou mais novo.');
+  if (!('documentPictureInPicture' in window)) return say('A janela flutuante precisa do Chrome ou do Edge 116 ou mais novo, no computador.');
   pip = await documentPictureInPicture.requestWindow({ width: 480, height: 680 });
   pip.document.head.append(document.querySelector('style').cloneNode(true));
   pip.document.body.append(app); ph.hidden = false;
