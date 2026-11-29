@@ -1,163 +1,232 @@
-// TelaZ: login com Discord (OAuth2), salas, tokens do LiveKit e bot por interações (HTTP).
-// O servidor só fala com o Discord no login (2 chamadas, 3 com a checagem do servidor oficial).
-// A sessão vai num cookie assinado: depois do login, nenhuma página ou ação chama o Discord.
-const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
-const E = process.env, PORT = E.PORT || 3000;
-const KEY = E.LIVEKIT_API_KEY, SECRET = E.LIVEKIT_API_SECRET, WS = E.LIVEKIT_URL || '';
-const BASE = (E.BASE_URL || E.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
-const CLIENT = E.DISCORD_APP_ID, CSECRET = E.DISCORD_CLIENT_SECRET, GUILD = E.DISCORD_GUILD_ID, ROLE = E.DISCORD_ROLE_ID;
-const HOURS = +E.ROOM_HOURS || 12, MAX_ROOMS = 30, MAX_MEMBERS = +E.MAX_MEMBERS || 25;
+// TelaZ: salas LiveKit com sessão própria por nome de usuário, sem autenticação externa.
+// Configure os segredos somente por variáveis de ambiente.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const E = process.env;
+const PORT = Number(E.PORT || 3000);
+const KEY = E.LIVEKIT_API_KEY;
+const SECRET = E.LIVEKIT_API_SECRET;
+const WS = E.LIVEKIT_URL || '';
+const SESSION_SECRET = E.SESSION_SECRET || SECRET || '';
+const HOURS = Math.max(1, Number(E.ROOM_HOURS || 12));
+const MAX_ROOMS = Math.max(1, Number(E.MAX_ROOMS || 30));
+const MAX_MEMBERS = Math.max(2, Number(E.MAX_MEMBERS || 25));
+const SESSION_MS = 7 * 864e5;
+
 if (!KEY || !SECRET || !WS) console.warn('Faltam LIVEKIT_URL, LIVEKIT_API_KEY ou LIVEKIT_API_SECRET.');
-if (!CLIENT || !CSECRET) console.warn('Login desligado: faltam DISCORD_APP_ID ou DISCORD_CLIENT_SECRET.');
+if (!E.SESSION_SECRET) console.warn('SESSION_SECRET não definido: a assinatura das sessões usará LIVEKIT_API_SECRET. Configure uma chave própria em produção.');
 
-/* ---------- LiveKit ---------- */
-const b64 = o => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url');
-function sign(grant, name, id) {
-  const n = Math.floor(Date.now() / 1000), h = b64({ alg: 'HS256', typ: 'JWT' });
-  const p = b64({ iss: KEY, sub: (id || name) + '-' + crypto.randomBytes(3).toString('hex'), name, nbf: n, exp: n + 6 * 3600, video: grant });
-  return h + '.' + p + '.' + crypto.createHmac('sha256', SECRET).update(h + '.' + p).digest('base64url');
+const b64 = value => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
+
+function liveKitToken(grant, name, id) {
+  if (!KEY || !SECRET) throw new Error('O serviço de transmissão não foi configurado no servidor.');
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64({ alg: 'HS256', typ: 'JWT' });
+  const payload = b64({
+    iss: KEY,
+    sub: `${id || name}-${crypto.randomBytes(3).toString('hex')}`,
+    name,
+    nbf: now,
+    exp: now + 6 * 3600,
+    video: grant
+  });
+  return `${header}.${payload}.${crypto.createHmac('sha256', SECRET).update(`${header}.${payload}`).digest('base64url')}`;
 }
 
-/* ---------- sessão em cookie assinado (sem banco de dados, sem chamar o Discord) ---------- */
-const mac = s => crypto.createHmac('sha256', SECRET + '|telaz-sessao').update(s).digest('base64url');
-const pack = o => { const p = b64(o); return p + '.' + mac(p); };
-function unpack(t) {
-  const [p, m] = String(t || '').split('.'); if (!p || !m) return null;
-  const a = Buffer.from(m), b = Buffer.from(mac(p)); if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-  try { const o = JSON.parse(Buffer.from(p, 'base64url')); return o.exp > Date.now() ? o : null; } catch { return null; }
+const sessionMac = payload => crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+const packSession = data => {
+  if (!SESSION_SECRET) throw new Error('A assinatura de sessão não está configurada.');
+  const payload = b64(data);
+  return `${payload}.${sessionMac(payload)}`;
+};
+function unpackSession(token) {
+  const [payload, signature] = String(token || '').split('.');
+  if (!payload || !signature || !SESSION_SECRET) return null;
+  const actual = Buffer.from(signature);
+  const expected = Buffer.from(sessionMac(payload));
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+  try {
+    const session = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return session.exp > Date.now() ? session : null;
+  } catch {
+    return null;
+  }
 }
-const cookies = req => Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map(c => { const i = c.indexOf('='); return [c.slice(0, i), c.slice(i + 1)]; }));
-const sessionOf = req => unpack(cookies(req).tz_sess);
-const cookie = (n, v, age) => `${n}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}` + (BASE.startsWith('https') ? '; Secure' : '');
 
-/* ---------- salas: uma só estrutura para o site e para o Discord ---------- */
-const rooms = new Map();                                   // código -> { owner, expires, members }
-const ABC = 'abcdefghjkmnpqrstuvwxyz23456789';
+function parseCookies(req) {
+  return Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map(part => {
+    const index = part.indexOf('=');
+    return [part.slice(0, index), part.slice(index + 1)];
+  }));
+}
+const sessionOf = req => unpackSession(parseCookies(req).tz_sess);
+const secureRequest = req => req.socket.encrypted || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+function sessionCookie(value, age, secure) {
+  return `tz_sess=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
+}
+
+const rooms = new Map();
+const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 function createRoom(owner) {
-  sweep();
+  sweepExpiredRooms();
   if (rooms.size >= MAX_ROOMS) throw new Error('Há salas demais abertas agora. Tente de novo em alguns minutos.');
-  let code; do code = Array.from(crypto.randomBytes(8), b => ABC[b % 31]).join(''); while (rooms.has(code));
+  let code;
+  do {
+    code = Array.from(crypto.randomBytes(8), byte => ALPHABET[byte % ALPHABET.length]).join('');
+  } while (rooms.has(code));
   rooms.set(code, { owner, expires: Date.now() + HOURS * 3600e3, members: new Map() });
   return code;
 }
-function closeRoom(code) {                                 // invalida o código e expulsa quem está dentro
+
+function closeRoom(code) {
+  if (!rooms.has(code)) return;
   rooms.delete(code);
-  fetch(WS.replace(/^ws/, 'http') + '/twirp/livekit.RoomService/DeleteRoom', {
+  if (!WS || !KEY || !SECRET) return;
+  fetch(`${WS.replace(/^ws/, 'http')}/twirp/livekit.RoomService/DeleteRoom`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sign({ roomCreate: true, roomAdmin: true, room: code }, 'servidor') },
-    body: JSON.stringify({ room: code }),
-  }).catch(e => console.warn('Não consegui fechar a sala no LiveKit:', e.message));
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${liveKitToken({ roomCreate: true, roomAdmin: true, room: code }, 'servidor')}`
+    },
+    body: JSON.stringify({ room: code })
+  }).catch(error => console.warn('Não consegui fechar a sala no LiveKit:', error.message));
 }
-function sweep() { for (const [c, r] of rooms) if (r.expires < Date.now()) closeRoom(c); }
-setInterval(sweep, 10 * 60e3);
-
-/* ---------- chamadas ao Discord: respeitam o retry_after e nunca entram em ciclo ---------- */
-let blockedUntil = 0;
-async function dapi(p, opt) {
-  if (Date.now() < blockedUntil) return { ok: false, status: 429, wait: (blockedUntil - Date.now()) / 1000 };   // em pausa: nem tenta
-  const r = await fetch('https://discord.com/api/v10' + p, opt); let data = null; try { data = await r.json(); } catch {}
-  if (r.status === 429) { const w = +r.headers.get('retry-after') || +data?.retry_after || 300; blockedUntil = Date.now() + w * 1000; return { ok: false, status: 429, wait: w }; }
-  return { ok: r.ok, status: r.status, data };
-}
-const pause = r => r.status === 429 ? `O Discord pediu uma pausa. Tente de novo em ${Math.max(1, Math.ceil(r.wait / 60))} min.` : '';
-
-/* ---------- login com Discord (OAuth2) ---------- */
-const hits = new Map();
-function limited(req) {                                    // no máximo 10 logins por minuto por endereço
-  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(), n = Date.now() - 60e3;
-  const a = (hits.get(ip) || []).filter(t => t > n); a.push(Date.now()); hits.set(ip, a); if (hits.size > 5000) hits.clear();
-  return a.length > 10;
-}
-const redirect = (res, loc, cks = []) => { res.writeHead(302, { Location: loc, 'Set-Cookie': cks }); res.end(); };
-const fail = (res, m, cks) => redirect(res, '/?erro=' + encodeURIComponent(m), cks);
-function login(req, res, u) {
-  if (!CLIENT || !CSECRET || !BASE) return fail(res, 'O login com Discord ainda não foi configurado no servidor.');
-  if (limited(req)) return fail(res, 'Muitas tentativas. Espere um minuto.');
-  if (Date.now() < blockedUntil) return fail(res, pause({ status: 429, wait: (blockedUntil - Date.now()) / 1000 }));
-  const n = crypto.randomBytes(12).toString('hex'), st = pack({ n, sala: clean(u.searchParams.get('sala')), exp: Date.now() + 600e3 });
-  const url = 'https://discord.com/oauth2/authorize?' + new URLSearchParams({ client_id: CLIENT, redirect_uri: BASE + '/callback',
-    response_type: 'code', scope: 'identify' + (GUILD ? ' guilds.members.read' : ''), state: n, prompt: 'none' });
-  redirect(res, url, [cookie('tz_state', st, 600)]);
-}
-async function callback(req, res, u) {
-  const st = unpack(cookies(req).tz_state), code = u.searchParams.get('code'), clear = cookie('tz_state', '', 0);
-  if (!st || st.n !== u.searchParams.get('state') || !code) return fail(res, 'Login inválido ou expirado. Tente entrar de novo.', [clear]);
-  const t = await dapi('/oauth2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: CLIENT, client_secret: CSECRET, grant_type: 'authorization_code', code, redirect_uri: BASE + '/callback' }) });
-  if (!t.ok) return fail(res, pause(t) || 'O Discord recusou o login. Tente de novo.', [clear]);
-  const auth = { Authorization: 'Bearer ' + t.data.access_token };
-  const me = await dapi('/users/@me', { headers: auth });
-  if (!me.ok) return fail(res, pause(me) || 'Não consegui confirmar sua conta do Discord.', [clear]);
-  if (GUILD) {                                             // opcional: só entra quem está no servidor oficial (e tem o cargo, se definido)
-    const m = await dapi(`/users/@me/guilds/${GUILD}/member`, { headers: auth });
-    if (m.status === 429) return fail(res, pause(m), [clear]);
-    if (!m.ok || (ROLE && !m.data.roles?.includes(ROLE))) return fail(res, 'Sua conta precisa estar no servidor oficial do TelaZ' + (ROLE ? ' com o cargo necessário.' : '.'), [clear]);
+function sweepExpiredRooms() {
+  for (const [code, room] of rooms) {
+    if (room.expires < Date.now()) closeRoom(code);
   }
-  const s = { id: me.data.id, name: String(me.data.global_name || me.data.username).slice(0, 30), exp: Date.now() + 7 * 864e5 };
-  redirect(res, st.sala ? '/?sala=' + st.sala : '/', [cookie('tz_sess', pack(s), 7 * 86400), clear]);
+}
+setInterval(sweepExpiredRooms, 10 * 60e3).unref();
+
+const loginAttempts = new Map();
+function rateLimited(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const cutoff = Date.now() - 60e3;
+  const attempts = (loginAttempts.get(ip) || []).filter(timestamp => timestamp > cutoff);
+  attempts.push(Date.now());
+  loginAttempts.set(ip, attempts);
+  if (loginAttempts.size > 5000) loginAttempts.clear();
+  return attempts.length > 20;
 }
 
-/* ---------- bot: comando /telaz por interações (o Discord chama o servidor) ---------- */
-function validSignature(req, body) {
+async function readJson(req, maxBytes = 16 * 1024) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (Buffer.byteLength(body) > maxBytes) throw Object.assign(new Error('Requisição muito grande.'), { status: 413 });
+  }
   try {
-    const der = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(E.DISCORD_PUBLIC_KEY || '', 'hex')]);
-    const pub = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
-    return crypto.verify(null, Buffer.from(req.headers['x-signature-timestamp'] + body), pub, Buffer.from(req.headers['x-signature-ed25519'], 'hex'));
-  } catch { return false; }
-}
-async function discord(req, res) {
-  let body = ''; for await (const c of req) body += c;
-  if (!validSignature(req, body)) { res.writeHead(401); return res.end('assinatura inválida'); }
-  const i = JSON.parse(body), user = (i.member || i).user;
-  const reply = o => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
-  const msg = (content, extra = {}) => reply({ type: 4, data: { content, ...extra } });
-  if (i.type === 1) return reply({ type: 1 });
-  if (i.type === 2 && i.data.name === 'telaz') {
-    try {
-      const code = createRoom(user.id);
-      return msg(`**Sala TelaZ criada por <@${user.id}>**\n🔗 ${BASE}/?sala=${code}\n🔑 Código: \`${code}\`\n` +
-        `Para entrar: abra o link, entre com sua conta do Discord e clique em *Entrar na sala*. A sala fecha sozinha em ${HOURS} h.`,
-        { components: [{ type: 1, components: [{ type: 2, style: 4, label: 'Encerrar sala', custom_id: 'fim:' + code }] }] });
-    } catch (e) { return msg('Não consegui criar a sala: ' + e.message, { flags: 64 }); }
+    return JSON.parse(body || '{}');
+  } catch {
+    throw Object.assign(new Error('O conteúdo enviado não é um JSON válido.'), { status: 400 });
   }
-  if (i.type === 3 && String(i.data.custom_id).startsWith('fim:')) {
-    const code = i.data.custom_id.slice(4), r = rooms.get(code);
-    if (r && r.owner !== user.id) return msg('Só quem criou a sala pode encerrá-la.', { flags: 64 });
-    closeRoom(code);
-    return reply({ type: 7, data: { content: `Sala \`${code}\` encerrada.`, components: [] } });
-  }
-  msg('Não entendi esse comando.', { flags: 64 });
 }
 
-/* ---------- servidor ---------- */
-const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-const clean = s => String(s || '').replace(/[^\w-]/g, '').slice(0, 40);
-const page = (res, f) => fs.readFile(path.join(__dirname, 'public', f), (e, d) => {
-  if (e) { res.writeHead(500); return res.end('public/' + f + ' não encontrado'); }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(d);
+function normalizeName(value) {
+  return String(value || '')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N} _.-]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 30);
+}
+
+const sendJson = (res, status, data, headers = {}) => {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+  res.end(JSON.stringify(data));
+};
+const sendPage = (res, file) => fs.readFile(path.join(__dirname, 'public', file), (error, data) => {
+  if (error) {
+    res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end(`Arquivo public/${file} não encontrado.`);
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(data);
 });
-http.createServer((req, res) => {
-  const u = new URL(req.url, 'http://x'), p = u.pathname, post = req.method === 'POST', s = sessionOf(req);
-  if (p === '/discord' && post) return discord(req, res).catch(e => { console.warn(e); res.writeHead(500); res.end(); });
-  if (p === '/login') return login(req, res, u);
-  if (p === '/callback') return callback(req, res, u).catch(e => { console.warn(e.message); fail(res, 'Não consegui falar com o Discord agora. Tente de novo em alguns minutos.'); });
-  if (p === '/me') return s ? send(res, 200, { id: s.id, name: s.name }) : send(res, 401, { error: 'login' });
-  if (p === '/logout' && post) { res.writeHead(200, { 'Set-Cookie': cookie('tz_sess', '', 0) }); return res.end('{}'); }
-  if (p === '/room' || p === '/room/end' || p === '/token') {
-    if (!s) return send(res, 401, { error: 'Entre com sua conta do Discord.' });
-    if (p === '/room' && post) { try { return send(res, 200, { code: createRoom(s.id) }); } catch (e) { return send(res, 429, { error: e.message }); } }
-    const code = clean(u.searchParams.get('code') || u.searchParams.get('room')), r = rooms.get(code);
-    if (p === '/room/end' && post) {
-      if (!r || r.owner !== s.id) return send(res, 403, { error: 'Só quem criou a sala pode encerrá-la.' });
-      closeRoom(code); return send(res, 200, {});
-    }
-    if (p === '/token') {
-      if (!r || r.expires < Date.now()) return send(res, 404, { error: 'Código inválido ou sala encerrada.' });
-      if (!r.members.has(s.id) && r.members.size >= MAX_MEMBERS) return send(res, 403, { error: 'A sala está cheia.' });
-      r.members.set(s.id, s.name);
-      return send(res, 200, { owner: r.owner === s.id, url: WS,
-        token: sign({ room: code, roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true }, s.name, s.id) });
+const cleanRoomCode = value => String(value || '').replace(/[^\w-]/g, '').slice(0, 40).toLowerCase();
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const route = url.pathname;
+  const isPost = req.method === 'POST';
+  const session = sessionOf(req);
+
+  if (route === '/health' && req.method === 'GET') {
+    return sendJson(res, 200, { ok: true, livekitConfigured: Boolean(KEY && SECRET && WS) });
+  }
+
+  // Cria uma identidade de visitante própria do TelaZ. Não depende de conta externa.
+  if (route === '/session' && isPost) {
+    if (rateLimited(req)) return sendJson(res, 429, { error: 'Muitas tentativas. Aguarde um minuto e tente novamente.' });
+    try {
+      const body = await readJson(req);
+      const name = normalizeName(body.name);
+      if (name.length < 2) return sendJson(res, 400, { error: 'Escolha um nome com pelo menos 2 caracteres.' });
+      const visitor = { id: crypto.randomBytes(18).toString('hex'), name, exp: Date.now() + SESSION_MS };
+      const token = packSession(visitor);
+      return sendJson(res, 200, { id: visitor.id, name: visitor.name }, {
+        'Set-Cookie': sessionCookie(token, SESSION_MS / 1000, secureRequest(req))
+      });
+    } catch (error) {
+      return sendJson(res, error.status || 500, { error: error.message || 'Não foi possível iniciar sua sessão.' });
     }
   }
-  page(res, s ? 'index.html' : 'login.html');
-}).listen(PORT, () => console.log('TelaZ em http://localhost:' + PORT));
+
+  if (route === '/me' && req.method === 'GET') {
+    return session
+      ? sendJson(res, 200, { id: session.id, name: session.name })
+      : sendJson(res, 401, { error: 'Sessão de visitante não encontrada.' });
+  }
+
+  if (route === '/logout' && isPost) {
+    return sendJson(res, 200, {}, { 'Set-Cookie': sessionCookie('', 0, secureRequest(req)) });
+  }
+
+  if (route === '/room' || route === '/room/end' || route === '/token') {
+    if (!session) return sendJson(res, 401, { error: 'Informe seu nome para entrar no TelaZ.' });
+
+    if (route === '/room' && isPost) {
+      try {
+        return sendJson(res, 200, { code: createRoom(session.id) });
+      } catch (error) {
+        return sendJson(res, 429, { error: error.message });
+      }
+    }
+
+    const code = cleanRoomCode(url.searchParams.get('code') || url.searchParams.get('room'));
+    const room = rooms.get(code);
+
+    if (route === '/room/end' && isPost) {
+      if (!room || room.owner !== session.id) {
+        return sendJson(res, 403, { error: 'Somente quem criou a sala pode encerrá-la.' });
+      }
+      closeRoom(code);
+      return sendJson(res, 200, {});
+    }
+
+    if (route === '/token' && req.method === 'GET') {
+      if (!KEY || !SECRET || !WS) return sendJson(res, 503, { error: 'O serviço de transmissão não está configurado.' });
+      if (!room || room.expires < Date.now()) return sendJson(res, 404, { error: 'Código inválido ou sala encerrada.' });
+      if (!room.members.has(session.id) && room.members.size >= MAX_MEMBERS) {
+        return sendJson(res, 403, { error: 'A sala está cheia.' });
+      }
+      room.members.set(session.id, session.name);
+      const token = liveKitToken({
+        room: code,
+        roomJoin: true,
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true
+      }, session.name, session.id);
+      return sendJson(res, 200, { owner: room.owner === session.id, url: WS, token });
+    }
+  }
+
+  if (route === '/login') return sendPage(res, 'login.html');
+  sendPage(res, session ? 'index.html' : 'login.html');
+});
+
+server.listen(PORT, () => console.log(`TelaZ iniciado na porta ${PORT}.`));
