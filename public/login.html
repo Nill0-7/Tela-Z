@@ -3,35 +3,64 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>TelaZ · Entrar</title>
+<meta name="theme-color" content="#17191e">
+<title>Entrar · TelaZ</title>
 <style>
-:root{--d0:#1e1f22;--d2:#313338;--tx:#f2f3f5;--mu:#a3a9b3;--ac:#46d9c8}
+:root{color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--d2);color:var(--tx);font:14px/1.5 "gg sans","Segoe UI",system-ui,sans-serif}
-.bezel{position:relative;width:100%;max-width:380px;padding:10px;border-radius:16px;background:linear-gradient(150deg,#2d2f34,#15161a);box-shadow:0 0 0 1px #000a,inset 0 1px 0 #ffffff14,0 12px 32px #0007}
-.bezel::after{content:"";position:absolute;right:20px;bottom:3px;width:5px;height:5px;border-radius:50%;background:var(--ac);box-shadow:0 0 6px var(--ac)}
-.glass{position:relative;display:flex;flex-direction:column;gap:12px;padding:24px;overflow:hidden;border-radius:8px;background:#0b0c0e;box-shadow:inset 0 0 36px #46d9c814,inset 0 0 0 1px #ffffff0d}
-.glass::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,#ffffff0a,#fff0 34%)}
-h1{margin:0;font-size:26px}p{margin:0;color:var(--mu)}
-a{display:block;padding:11px 14px;border-radius:6px;background:var(--ac);color:#04231f;font-weight:700;text-align:center;text-decoration:none}
-a:hover{filter:brightness(1.08)}a:focus-visible{outline:2px solid var(--tx);outline-offset:2px}
-#err{color:#ff8a8d}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:18px;background:radial-gradient(ellipse at 50% -20%,#3b4554,#191c22 70%);color:#f2f4f7;font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+.monitor{width:min(430px,100%);padding:10px;border:1px solid #ffffff17;border-radius:17px;background:linear-gradient(145deg,#39404b,#171a20 68%);box-shadow:0 0 0 1px #0008,inset 0 1px 0 #ffffff18,0 18px 48px #0008}
+.screen{display:flex;flex-direction:column;gap:12px;padding:25px;border:1px solid #ffffff12;border-radius:9px;background:#0d1015;box-shadow:inset 0 0 34px #45d6c50b}
+.brand{display:flex;align-items:center;gap:9px;margin-bottom:3px;font-size:25px;font-weight:750;letter-spacing:-.04em}
+.dot{width:11px;height:11px;border-radius:50%;background:#45d6c5;box-shadow:0 0 9px #45d6c588}
+p{margin:0 0 5px;color:#aab2bf}
+label{font-size:12px;font-weight:700;color:#aab2bf;text-transform:uppercase;letter-spacing:.04em}
+input{width:100%;padding:11px 12px;border:1px solid #ffffff18;border-radius:7px;background:#171a20;color:#f2f4f7;font:inherit}
+button{padding:11px 14px;border:0;border-radius:7px;background:#45d6c5;color:#082522;font:inherit;font-weight:700;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+small{color:#aab2bf}
+#error{min-height:20px;color:#ff929b}
+input:focus-visible,button:focus-visible{outline:2px solid #45d6c5;outline-offset:2px}
 </style>
 </head>
 <body>
-<div class="bezel"><div class="glass">
-  <h1>TelaZ</h1>
-  <p id="msg">Entre com sua conta do Discord para ver e compartilhar telas.</p>
-  <a id="in" href="/login">Entrar com Discord</a>
-  <p id="err"></p>
-</div></div>
+<main class="monitor">
+  <form class="screen" id="entry">
+    <div class="brand"><span class="dot"></span>TelaZ</div>
+    <p>Entre nas salas, compartilhe sua tela e converse por áudio e vídeo.</p>
+    <label for="name">Como você quer aparecer?</label>
+    <input id="name" name="name" type="text" minlength="2" maxlength="30" autocomplete="nickname" placeholder="Seu nome ou apelido" required autofocus>
+    <button id="submit" type="submit">Entrar no TelaZ</button>
+    <small>Não é necessário criar uma conta. Seu nome será usado para identificar você dentro das salas.</small>
+    <small id="error" role="alert"></small>
+  </form>
+</main>
 <script>
-const q = new URLSearchParams(location.search), sala = q.get('sala');
-if (sala) {
-  document.getElementById('in').href = '/login?sala=' + encodeURIComponent(sala);
-  document.getElementById('msg').textContent = 'Você foi convidado para uma sala. Entre com o Discord para continuar.';
-}
-document.getElementById('err').textContent = q.get('erro') || '';
+const form = document.getElementById('entry');
+const nameInput = document.getElementById('name');
+const button = document.getElementById('submit');
+const error = document.getElementById('error');
+const roomCode = new URLSearchParams(location.search).get('sala');
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  error.textContent = '';
+  button.disabled = true;
+  button.textContent = 'Entrando...';
+  try {
+    const response = await fetch('/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: nameInput.value })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Não foi possível iniciar a sessão.');
+    location.href = roomCode ? '/?sala=' + encodeURIComponent(roomCode) : '/';
+  } catch (err) {
+    error.textContent = err.message || 'Falha de conexão. Tente novamente.';
+    button.disabled = false;
+    button.textContent = 'Entrar no TelaZ';
+  }
+});
 </script>
 </body>
 </html>
