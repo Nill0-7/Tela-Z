@@ -54,10 +54,11 @@ main{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px}
 <div id="app">
   <div id="join" class="bezel"><div class="glass">
     <h1>TelaZ</h1>
-    <input id="name" type="text" placeholder="Seu nome" maxlength="30">
+    <small id="who">Confirmando sua conta...</small>
     <input id="code" type="text" placeholder="Código da sala" maxlength="40">
     <button id="go" class="on">Entrar na sala</button>
     <button id="make">Criar sala nova</button>
+    <button id="logout">Trocar de conta</button>
     <small id="err"></small>
   </div></div>
 
@@ -82,7 +83,8 @@ main{display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px}
         <button id="scr">Compartilhar tela</button>
         <button id="cam">Ligar câmera</button>
         <button id="fl">Janela flutuante</button>
-        <button id="out" class="danger">Sair</button>
+        <button id="end" class="danger" hidden>Encerrar sala</button>
+        <button id="out">Sair</button>
       </div>
     </main>
   </div>
@@ -111,12 +113,13 @@ const why = canShare ? '' : !md ? 'Abra o TelaZ por um endereço https:// para l
 
 const q = new URLSearchParams(location.search);
 $('code').value = q.get('sala') || '';
-$('name').value = localStorage.getItem('telaz-nome') || '';
+fetch('/me').then(r => r.ok ? r.json() : Promise.reject()).then(m => $('who').textContent = 'Conectado como ' + m.name).catch(() => location.reload());
+const authed = r => { if (r.status === 401) { location.reload(); throw new Error('Sessão expirada.'); } return r; };
 
 /* ---------- criar e entrar ---------- */
 $('make').onclick = async () => {
   try {
-    const r = await fetch('/room', { method: 'POST' }), j = await r.json();
+    const r = authed(await fetch('/room', { method: 'POST' })), j = await r.json();
     if (!r.ok) throw new Error(j.error); join(j.code);
   } catch (e) { $('err').textContent = e.message; }
 };
@@ -125,10 +128,8 @@ $('go').onclick = () => {
   c ? join(c) : $('err').textContent = 'Digite o código da sala ou crie uma sala nova.';
 };
 async function join(code) {
-  const name = $('name').value.trim() || 'Anônimo';
   try {
-    localStorage.setItem('telaz-nome', name);
-    const r = await fetch(`/token?room=${code}&name=${encodeURIComponent(name)}`), j = await r.json();
+    const r = authed(await fetch('/token?room=' + code)), j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Não consegui entrar na sala.');
     ctx = new AudioContext(); await ctx.resume();
     dest = ctx.createMediaStreamDestination();           // todo o áudio que eu envio passa por aqui
@@ -143,13 +144,15 @@ async function join(code) {
     await room.localParticipant.publishTrack(dest.stream.getAudioTracks()[0], {
       source: Track.Source.Microphone, name: 'mix', dtx: false, audioPreset: AudioPresets.musicHighQualityStereo });
     history.replaceState(0, '', '?sala=' + code);
-    app.dataset.code = code; $('rc').textContent = code;
+    app.dataset.code = code; $('rc').textContent = code; $('end').hidden = !j.owner;
     $('join').style.display = 'none'; $('room').style.display = 'grid';
     if (why) { $('why').textContent = why; $('why').hidden = false; $('scr').disabled = true; }
     renderModes(); await loadDevices();
   } catch (e) { $('err').textContent = 'Erro: ' + (e.message || e); }
 }
 $('out').onclick = () => room.disconnect();
+$('end').onclick = () => confirm('Encerrar a sala para todos?') && fetch('/room/end?code=' + app.dataset.code, { method: 'POST' });
+$('logout').onclick = async () => { await fetch('/logout', { method: 'POST' }); location.reload(); };
 $('copy').onclick = async () => {
   await navigator.clipboard.writeText(location.origin + location.pathname + '?sala=' + app.dataset.code);
   $('copy').textContent = 'Link copiado'; setTimeout(() => $('copy').textContent = 'Copiar link', 1500);
