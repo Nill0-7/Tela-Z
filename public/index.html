@@ -47,6 +47,8 @@ main{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;paddin
 .src label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .src input:disabled+label{color:var(--mu)}
 #mlist label{display:block;padding:4px 0;cursor:pointer}
+#micPermission{width:100%;margin:8px 0;background:#303943}
+#micStatus{display:block;margin:6px 0;line-height:1.4}
 #mhint{display:block;margin-top:8px;line-height:1.45}
 #why{padding:9px 12px;margin:0;border:1px solid #d5a34b55;border-radius:8px;background:#8d672019;color:#f0d49a}
 #note{padding:9px 12px;margin:0;border-radius:8px;background:#15181e}
@@ -66,11 +68,11 @@ main{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;paddin
 <div id="app">
   <div id="join" class="bezel"><div class="glass">
     <h1>TelaZ</h1>
-    <small id="who">Confirmando sua conta...</small>
+    <small id="who">Carregando sua sessão...</small>
     <input id="code" type="text" placeholder="Código da sala" maxlength="40" autocomplete="off">
     <button id="go" class="on">Entrar na sala</button>
     <button id="make">Criar sala nova</button>
-    <button id="logout">Trocar de conta</button>
+    <button id="logout">Trocar de nome</button>
     <small id="err"></small>
   </div></div>
   <div id="room">
@@ -80,7 +82,9 @@ main{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;paddin
       <section id="modes"><h3>Áudio ao compartilhar a tela</h3><div id="mlist"></div><small id="mhint"></small></section>
       <section>
         <div class="bar"><h3>Áudio que eu envio</h3><span class="sp"></span><button id="all">Capturar tudo</button></div>
+        <button id="micPermission" type="button">Permitir acesso ao microfone</button>
         <div id="srcs"></div>
+        <small id="micStatus">Escolha o microfone que deseja enviar para a sala.</small>
         <small><label><input type="checkbox" id="proc"> Filtros de voz (eco e ruído), só para microfone. Use fone para evitar eco.</label></small>
       </section>
     </aside>
@@ -106,6 +110,17 @@ const say = (t, ms = 10000) => { const n = $('note'); n.textContent = t || ''; n
 const fail = e => say(e.message || String(e));
 let room, ctx, dest, pip, screen = null, devs = [];
 const srcs = new Map();
+const DEFAULT_MIC = '__telaz_default_microphone__';
+const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+
+function prepareAudioGraph() {
+  if (!AudioContextClass) throw new Error('Este navegador não oferece suporte ao mixer de áudio do TelaZ. Atualize o navegador.');
+  if (!ctx || ctx.state === 'closed') {
+    ctx = new AudioContextClass({ latencyHint: 'interactive' });
+    dest = ctx.createMediaStreamDestination();
+  }
+  return ctx.resume();
+}
 
 const md = navigator.mediaDevices, ua = navigator.userAgent;
 const mobile = /Android|iPhone|iPad|iPod/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
@@ -130,11 +145,11 @@ const q = new URLSearchParams(location.search);
 $('code').value = q.get('sala') || '';
 const loginError = q.get('erro');
 if (loginError) $('err').textContent = loginError;
-fetch('/me').then(r => r.ok ? r.json() : Promise.reject()).then(m => $('who').textContent = 'Conectado como ' + m.name).catch(() => location.reload());
+fetch('/me').then(r => r.ok ? r.json() : Promise.reject()).then(m => $('who').textContent = 'Você está usando o TelaZ como ' + m.name).catch(() => location.reload());
 const authed = r => { if (r.status === 401) { location.reload(); throw new Error('Sessão expirada.'); } return r; };
 
 $('make').onclick = async () => {
-  try { const r = authed(await fetch('/room', { method: 'POST' })), j = await r.json(); if (!r.ok) throw new Error(j.error); join(j.code); }
+  try { await prepareAudioGraph(); const r = authed(await fetch('/room', { method: 'POST' })), j = await r.json(); if (!r.ok) throw new Error(j.error); join(j.code); }
   catch (e) { $('err').textContent = e.message; }
 };
 $('go').onclick = () => {
@@ -143,9 +158,9 @@ $('go').onclick = () => {
 };
 async function join(code) {
   try {
+    await prepareAudioGraph();
     const r = authed(await fetch('/token?room=' + encodeURIComponent(code))), j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Não consegui entrar na sala.');
-    ctx = new AudioContext(); await ctx.resume(); dest = ctx.createMediaStreamDestination();
     room = new Room({ adaptiveStream: true, dynacast: true });
     room.on(RoomEvent.TrackSubscribed, add).on(RoomEvent.TrackUnsubscribed, del)
       .on(RoomEvent.LocalTrackPublished, p => p.source === Track.Source.Camera && add(p.track, p, room.localParticipant))
@@ -203,50 +218,214 @@ function renderModes() {
   app.querySelectorAll('input[name=mode]').forEach(r => r.onchange = hint); hint();
 }
 
-function link(id, stream) {
-  const n = ctx.createMediaStreamSource(stream), g = ctx.createGain();
-  n.connect(g).connect(dest); srcs.set(id, { n, g, stream });
+function mediaErrorMessage(error) {
+  const name = error?.name || '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError')
+    return 'O acesso ao microfone foi bloqueado. Libere o microfone nas permissões do site e também nas configurações de privacidade do sistema.';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError')
+    return 'Nenhum microfone foi encontrado. Conecte um microfone e atualize a lista de dispositivos.';
+  if (name === 'NotReadableError' || name === 'TrackStartError')
+    return 'O microfone existe, mas não pôde ser aberto. Feche outros aplicativos que estejam usando o dispositivo e tente novamente.';
+  if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError')
+    return 'O navegador não conseguiu aplicar as configurações solicitadas ao microfone. Tente novamente usando o microfone padrão.';
+  if (name === 'SecurityError')
+    return 'O navegador bloqueou o microfone. Abra o TelaZ por HTTPS e confira as permissões do site.';
+  return error?.message || 'Não foi possível capturar o áudio deste dispositivo.';
 }
+
+async function captureMicrophone(deviceId) {
+  if (!md?.getUserMedia) throw new Error('Este navegador não disponibiliza captura de microfone.');
+  const filters = $('proc').checked;
+  const audio = {
+    echoCancellation: { ideal: filters },
+    noiseSuppression: { ideal: filters },
+    autoGainControl: { ideal: filters },
+    channelCount: { ideal: 1 }
+  };
+  if (deviceId && deviceId !== DEFAULT_MIC) audio.deviceId = { exact: deviceId };
+  try {
+    return await md.getUserMedia({ audio });
+  } catch (error) {
+    // deviceId pode mudar quando o usuário troca USB/Bluetooth ou revoga permissões.
+    // Tenta a mesma entrada como preferência, sem tornar o ID uma exigência rígida.
+    if (deviceId && deviceId !== DEFAULT_MIC &&
+        ['OverconstrainedError', 'NotFoundError', 'DevicesNotFoundError'].includes(error?.name)) {
+      try {
+        return await md.getUserMedia({ audio: {
+          ...audio,
+          deviceId: { ideal: deviceId }
+        } });
+      } catch (fallbackError) {
+        throw new Error(mediaErrorMessage(fallbackError));
+      }
+    }
+    throw new Error(mediaErrorMessage(error));
+  }
+}
+
+async function link(id, stream) {
+  await prepareAudioGraph();
+  const track = stream?.getAudioTracks?.().find(item => item.readyState === 'live');
+  if (!track) throw new Error('O dispositivo não entregou uma faixa de áudio ativa. Confira se o microfone está conectado e permitido.');
+  if (srcs.has(id)) unlink(id);
+  let source;
+  let gain;
+  try {
+    // Usa apenas a faixa de áudio selecionada, evitando fontes de vídeo ou faixas extras.
+    source = ctx.createMediaStreamSource(new MediaStream([track]));
+    gain = ctx.createGain();
+    source.connect(gain);
+    gain.connect(dest);
+    srcs.set(id, { n: source, g: gain, stream, track });
+    track.addEventListener('ended', () => {
+      if (!srcs.has(id) || srcs.get(id).track !== track) return;
+      unlink(id);
+      renderRows();
+      say('A captura de áudio foi interrompida. Verifique se o dispositivo continua conectado.');
+    }, { once: true });
+    return true;
+  } catch (error) {
+    try { source?.disconnect(); } catch {}
+    try { gain?.disconnect(); } catch {}
+    if (id !== 'screen') stream.getTracks().forEach(item => item.stop());
+    throw error;
+  }
+}
+
 function unlink(id) {
-  const s = srcs.get(id); if (!s) return;
-  s.n.disconnect(); s.g.disconnect();
-  if (id !== 'screen') s.stream.getTracks().forEach(t => t.stop());
+  const source = srcs.get(id);
+  if (!source) return;
   srcs.delete(id);
+  try { source.n.disconnect(); } catch {}
+  try { source.g.disconnect(); } catch {}
+  // O fluxo de captura de tela é encerrado por stopScreen().
+  if (id !== 'screen') source.stream.getTracks().forEach(track => track.stop());
 }
+
 async function loadDevices() {
-  if (md) {
-    try { (await md.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); } catch {}
-    devs = (await md.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'communications');
+  if (!md?.enumerateDevices) {
+    devs = [];
+    $('micStatus').textContent = 'Este navegador não permite listar dispositivos de áudio.';
+    renderRows();
+    return;
+  }
+  try {
+    const devices = await md.enumerateDevices();
+    const seen = new Set();
+    devs = devices.filter(device => {
+      if (device.kind !== 'audioinput' || !device.deviceId ||
+          device.deviceId === 'default' || device.deviceId === 'communications' ||
+          seen.has(device.deviceId)) return false;
+      seen.add(device.deviceId);
+      return true;
+    });
+    $('micStatus').textContent = devs.length
+      ? 'Selecione o microfone padrão ou uma entrada específica. As permissões podem ocultar os nomes até serem concedidas.'
+      : 'Nenhuma entrada adicional foi listada. O microfone padrão ainda pode ser selecionado.';
+  } catch (error) {
+    $('micStatus').textContent = mediaErrorMessage(error);
+    devs = [];
   }
   renderRows();
 }
-if (md) md.ondevicechange = () => room && loadDevices();
+
+async function requestMicPermission() {
+  const button = $('micPermission');
+  button.disabled = true;
+  try {
+    await prepareAudioGraph();
+    const stream = await captureMicrophone(DEFAULT_MIC);
+    stream.getTracks().forEach(track => track.stop());
+    await loadDevices();
+    $('micStatus').textContent = 'Permissão concedida. Selecione o microfone que deseja enviar.';
+    say('Acesso ao microfone liberado.');
+  } catch (error) {
+    $('micStatus').textContent = mediaErrorMessage(error);
+    say(mediaErrorMessage(error));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+if (md) md.addEventListener?.('devicechange', () => { if (room) loadDevices(); });
+$('micPermission').onclick = requestMicPermission;
+
 function renderRows() {
-  const box = $('srcs'); box.innerHTML = '';
-  devs.forEach(d => row(box, d.deviceId, d.label || 'Entrada de áudio'));
+  const box = $('srcs');
+  box.innerHTML = '';
+  row(box, DEFAULT_MIC, 'Microfone padrão do dispositivo');
+  devs.forEach((device, index) => row(box, device.deviceId, device.label || `Microfone ${index + 1}`));
   if (canShare) row(box, 'screen', screen?.audio ? 'Áudio da transmissão de tela' : 'Áudio da transmissão de tela (aparece ao compartilhar com áudio)');
 }
+
 function row(box, id, label) {
-  const r = document.createElement('div'); r.className = 'src';
-  const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'c' + id; cb.checked = srcs.has(id);
-  cb.disabled = id === 'screen' && !screen?.audio;
-  const lb = document.createElement('label'); lb.htmlFor = cb.id; lb.textContent = label; lb.title = label;
-  const sl = document.createElement('input'); sl.type = 'range'; sl.min = 0; sl.max = 2; sl.step = .05;
-  sl.value = srcs.get(id)?.g.gain.value ?? 1; sl.title = 'Volume';
-  sl.oninput = () => { const s = srcs.get(id); if (s) s.g.gain.value = +sl.value; };
-  cb.onchange = async () => {
-    try {
-      if (!cb.checked) return unlink(id);
-      if (id === 'screen') link(id, screen.audio);
-      else { const p = $('proc').checked; link(id, await md.getUserMedia({ audio: { deviceId: { exact: id }, channelCount: 2, echoCancellation: p, noiseSuppression: p, autoGainControl: p } })); }
-      srcs.get(id).g.gain.value = +sl.value;
-    } catch (e) { cb.checked = false; fail(e); }
+  const wrapper = document.createElement('div');
+  wrapper.className = 'src';
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.id = 'src-' + id;
+  checkbox.checked = srcs.has(id);
+  checkbox.disabled = id === 'screen' && !screen?.audio;
+  const text = document.createElement('label');
+  text.htmlFor = checkbox.id;
+  text.textContent = label;
+  text.title = label;
+  const volume = document.createElement('input');
+  volume.type = 'range';
+  volume.min = 0;
+  volume.max = 2;
+  volume.step = .05;
+  volume.value = srcs.get(id)?.g.gain.value ?? 1;
+  volume.title = 'Volume';
+  volume.disabled = !srcs.has(id);
+  volume.oninput = () => {
+    const source = srcs.get(id);
+    if (source) source.g.gain.value = Number(volume.value);
   };
-  r.append(cb, lb, sl); box.append(r);
+  checkbox.onchange = async () => {
+    checkbox.disabled = true;
+    try {
+      if (!checkbox.checked) {
+        unlink(id);
+        volume.disabled = true;
+        $('micStatus').textContent = 'Fonte de áudio desativada.';
+        return;
+      }
+      await prepareAudioGraph();
+      if (id === 'screen') {
+        await link(id, screen.audio);
+      } else {
+        const stream = await captureMicrophone(id);
+        try { await link(id, stream); }
+        catch (error) { stream.getTracks().forEach(track => track.stop()); throw error; }
+      }
+      const source = srcs.get(id);
+      if (source) source.g.gain.value = Number(volume.value);
+      volume.disabled = false;
+      $('micStatus').textContent = `${label} está sendo enviado para a sala.`;
+    } catch (error) {
+      checkbox.checked = false;
+      volume.disabled = true;
+      const message = mediaErrorMessage(error);
+      $('micStatus').textContent = message;
+      say(message);
+    } finally {
+      checkbox.disabled = id === 'screen' && !screen?.audio;
+    }
+  };
+  wrapper.append(checkbox, text, volume);
+  box.append(wrapper);
 }
+
 $('all').onclick = async () => {
-  const cbs = [...$('srcs').querySelectorAll('input[type=checkbox]:not(:disabled)')], all = cbs.length > 0 && cbs.every(c => c.checked);
-  for (const c of cbs) if (c.checked === all) { c.checked = !all; await c.onchange(); }
+  const checkboxes = [...$('srcs').querySelectorAll('input[type=checkbox]:not(:disabled)')];
+  const turnOn = checkboxes.length > 0 && !checkboxes.every(item => item.checked);
+  for (const checkbox of checkboxes) {
+    if (checkbox.checked !== turnOn) {
+      checkbox.checked = turnOn;
+      await checkbox.onchange();
+    }
+  }
 };
 
 $('scr').onclick = async () => {
@@ -266,7 +445,7 @@ $('scr').onclick = async () => {
       source: Track.Source.ScreenShare, name: 'tela', videoEncoding: { maxBitrate: 6e6, maxFramerate: 30 }
     });
     screen = { v, audio: a.length ? new MediaStream(a) : null };
-    if (screen.audio) link('screen', screen.audio);
+    if (screen.audio) await link('screen', screen.audio);
     else if (m !== 'none') say('A tela foi compartilhada sem áudio. Na janela do navegador, selecione uma aba com áudio ou “Tela inteira” e marque a caixa de áudio. Pare e inicie o compartilhamento novamente.');
     $('scr').textContent = 'Parar tela'; $('scr').className = 'live'; renderRows();
   } catch (e) { if (e.name !== 'NotAllowedError') fail(e); }
