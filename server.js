@@ -70,11 +70,22 @@ async function discord(req, res) {
 async function registerCommand() {                         // cria o /telaz sozinho ao ligar o servidor
   if (!E.DISCORD_APP_ID || !E.DISCORD_BOT_TOKEN) return console.log('Discord desligado (faltam as variáveis DISCORD_*).');
   const url = `https://discord.com/api/v10/applications/${E.DISCORD_APP_ID}/` + (E.DISCORD_GUILD_ID ? `guilds/${E.DISCORD_GUILD_ID}/` : '') + 'commands';
-  try {
-    const r = await fetch(url, { method: 'PUT', headers: { Authorization: 'Bot ' + E.DISCORD_BOT_TOKEN, 'Content-Type': 'application/json' },
-      body: JSON.stringify([{ name: 'telaz', type: 1, description: 'Cria uma sala TelaZ e posta o link e o código aqui' }]) });
-    console.log('Comando /telaz registrado, resposta do Discord:', r.status);
-  } catch (e) { console.warn('Falha ao registrar o comando:', e.message); }
+  const h = { Authorization: 'Bot ' + E.DISCORD_BOT_TOKEN, 'Content-Type': 'application/json' };
+  for (let tentativa = 1; tentativa <= 5; tentativa++) {
+    try {
+      const lista = await fetch(url, { headers: h });      // se o comando já existe, não precisa registrar de novo
+      if (lista.ok && (await lista.json()).some(c => c.name === 'telaz')) return console.log('Comando /telaz já está registrado no Discord.');
+      const r = await fetch(url, { method: 'PUT', headers: h,
+        body: JSON.stringify([{ name: 'telaz', type: 1, description: 'Cria uma sala TelaZ e posta o link e o código aqui' }]) });
+      if (r.ok) return console.log('Comando /telaz registrado.');
+      const txt = await r.text();
+      console.warn(`Discord respondeu ${r.status} (tentativa ${tentativa}): ${txt.slice(0, 300)}`);
+      if (r.status !== 429) return;                         // 429 = pediram demais; espera e tenta de novo
+      let seg = 60; try { seg = Math.min(+JSON.parse(txt).retry_after || 60, 300); } catch {}
+      console.log(`Vou tentar de novo em ${Math.ceil(seg)} s.`);
+      await new Promise(ok => setTimeout(ok, seg * 1000));
+    } catch (e) { return console.warn('Falha ao registrar o comando:', e.message); }
+  }
 }
 
 /* ---------- servidor ---------- */
@@ -97,4 +108,3 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(d);
   });
 }).listen(PORT, () => { console.log('TelaZ em http://localhost:' + PORT); registerCommand(); });
-
