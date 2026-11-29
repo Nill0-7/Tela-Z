@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Telaz</title>
+<style>
+:root{--bg:#161a20;--panel:#1f242d;--line:#2d3440;--tx:#e6e9ee;--mu:#8e98a8;--sel:#4cc9b0;--live:#ff4d4f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+#app{display:flex;flex-direction:column;gap:10px;padding:10px;min-height:100vh;background:var(--bg)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px}
+button,input[type=text]{font:inherit;color:var(--tx);border:1px solid var(--line);border-radius:6px;padding:7px 12px;background:#262c37}
+button{cursor:pointer}button:hover{border-color:var(--mu)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+button.on{background:var(--sel);border-color:var(--sel);color:#06231f}
+button.live{background:var(--live);border-color:var(--live);color:#fff}
+#join{max-width:340px;margin:10vh auto 0;display:flex;flex-direction:column;gap:10px}
+#join h1{margin:0 0 4px;font-size:22px}
+#room{display:none;flex-direction:column;gap:10px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sp{flex:1}
+.src{display:grid;grid-template-columns:auto 1fr 90px;gap:10px;align-items:center;padding:5px 0;border-top:1px solid var(--line)}
+.src label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src input[type=checkbox]:disabled+label{color:var(--mu)}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:8px}
+.tile{position:relative;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:16/9}
+.tile video{width:100%;height:100%;object-fit:contain}
+.tile span{position:absolute;left:8px;bottom:8px;background:#000b;padding:2px 8px;border-radius:4px;font-size:12px}
+small,#ph{color:var(--mu)}
+#ph{padding:20px;text-align:center}
+</style>
+</head>
+<body>
+<p id="ph" hidden>Janela flutuante ativa. Feche-a para voltar para cá.</p>
+
+<div id="app">
+  <div id="join" class="panel">
+    <h1>Telaz</h1>
+    <input id="name" type="text" placeholder="Seu nome" maxlength="30">
+    <input id="code" type="text" placeholder="Código da sala" maxlength="40">
+    <button id="gen">Gerar código novo</button>
+    <button id="go" class="on">Entrar na sala</button>
+    <small id="err"></small>
+  </div>
+
+  <div id="room">
+    <div class="panel bar">
+      <b id="rc"></b><button id="copy">Copiar link</button><span class="sp"></span>
+      <button id="scr">Compartilhar tela</button>
+      <button id="cam">Ligar câmera</button>
+      <button id="fl">Janela flutuante</button>
+      <button id="out">Sair</button>
+    </div>
+    <div class="panel">
+      <div class="bar"><b>Áudio que eu envio</b><span class="sp"></span><button id="all">Capturar tudo</button></div>
+      <div id="srcs"></div>
+      <small><input type="checkbox" id="proc"> Filtros de voz (eco e ruído): útil só para microfone. Use fone para evitar eco.</small>
+    </div>
+    <div id="grid"></div>
+  </div>
+</div>
+<div id="audios" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.9.0/dist/livekit-client.umd.js"></script>
+<script>
+const { Room, RoomEvent, Track, AudioPresets } = LivekitClient;
+const app = document.getElementById('app'), aud = document.getElementById('audios'), ph = document.getElementById('ph');
+const $ = id => app.querySelector('#' + id);           // continua achando os elementos depois de mover para a janela flutuante
+const fail = e => alert(e.message || e);
+let room, ctx, dest, pip, screen = null, devs = [];
+const srcs = new Map();                                // id -> { n, g, stream }
+
+const q = new URLSearchParams(location.search);
+$('code').value = q.get('sala') || '';
+$('name').value = localStorage.getItem('telaz-nome') || '';
+const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+$('gen').onclick = () => $('code').value = rnd();
+
+/* ---------- entrar na sala ---------- */
+$('go').onclick = async () => {
+  const name = $('name').value.trim() || 'Anônimo';
+  const code = ($('code').value.trim() || rnd()).toLowerCase().replace(/[^\w-]/g, '');
+  try {
+    localStorage.setItem('telaz-nome', name);
+    ctx = new AudioContext(); await ctx.resume();
+    dest = ctx.createMediaStreamDestination();          // todo o áudio que eu envio passa por aqui
+    const r = await fetch(`/token?room=${code}&name=${encodeURIComponent(name)}`);
+    if (!r.ok) throw new Error('Não consegui gerar o token. Veja as variáveis do servidor.');
+    const { token, url } = await r.json();
+    room = new Room({ adaptiveStream: true, dynacast: true });
+    room.on(RoomEvent.TrackSubscribed, add)
+        .on(RoomEvent.TrackUnsubscribed, del)
+        .on(RoomEvent.LocalTrackPublished, p => p.source === Track.Source.Camera && add(p.track, p, room.localParticipant))
+        .on(RoomEvent.LocalTrackUnpublished, p => del(p.track, p))
+        .on(RoomEvent.Disconnected, () => location.reload());
+    await room.connect(url, token);
+    await room.startAudio();
+    await room.localParticipant.publishTrack(dest.stream.getAudioTracks()[0], {
+      source: Track.Source.Microphone, name: 'mix', dtx: false, audioPreset: AudioPresets.musicHighQualityStereo,
+    });
+    history.replaceState(0, '', '?sala=' + code);
+    app.dataset.code = code; $('rc').textContent = 'Sala ' + code;
+    $('join').style.display = 'none'; $('room').style.display = 'flex';
+    await loadDevices();
+  } catch (e) { $('err').textContent = 'Erro: ' + (e.message || e); }
+};
+$('out').onclick = () => room.disconnect();
+$('copy').onclick = async () => {
+  await navigator.clipboard.writeText(location.origin + location.pathname + '?sala=' + app.dataset.code);
+  $('copy').textContent = 'Link copiado'; setTimeout(() => $('copy').textContent = 'Copiar link', 1500);
+};
+
+/* ---------- vídeo dos outros (tela e câmera) ---------- */
+function add(t, pub, p) {
+  if (t.kind === 'audio') { if (!p.isLocal) aud.append(t.attach()); return; }
+  const d = document.createElement('div'); d.className = 'tile'; d.id = 't' + pub.trackSid;
+  const v = t.attach(); v.autoplay = true; v.playsInline = true;
+  const l = document.createElement('span');
+  l.textContent = p.name + (pub.source === Track.Source.ScreenShare ? ' · tela' : ' · câmera');
+  d.append(v, l); d.ondblclick = () => d.requestFullscreen?.();
+  $('grid').append(d);
+}
+function del(t, pub) {
+  t?.detach()?.forEach(e => e.remove());
+  $('t' + pub.trackSid)?.remove();
+}
+
+/* ---------- mixer de áudio ---------- */
+function link(id, stream) {
+  const n = ctx.createMediaStreamSource(stream), g = ctx.createGain();
+  n.connect(g).connect(dest); srcs.set(id, { n, g, stream });
+}
+function unlink(id) {
+  const s = srcs.get(id); if (!s) return;
+  s.n.disconnect(); s.g.disconnect();
+  if (id !== 'screen') s.stream.getTracks().forEach(t => t.stop());
+  srcs.delete(id);
+}
+async function loadDevices() {
+  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); } catch {}
+  devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId !== 'communications');
+  renderRows();
+}
+navigator.mediaDevices.ondevicechange = () => room && loadDevices();
+
+function renderRows() {
+  const box = $('srcs'); box.innerHTML = '';
+  devs.forEach(d => row(box, d.deviceId, d.label || 'Entrada de áudio'));
+  row(box, 'screen', screen?.audio ? 'Áudio da tela ou aba' : 'Áudio da tela ou aba (marque "compartilhar áudio" ao iniciar a tela)');
+}
+function row(box, id, label) {
+  const r = document.createElement('div'); r.className = 'src';
+  const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'c' + id;
+  cb.checked = srcs.has(id); cb.disabled = id === 'screen' && !screen?.audio;
+  const lb = document.createElement('label'); lb.htmlFor = cb.id; lb.textContent = label; lb.title = label;
+  const sl = document.createElement('input'); sl.type = 'range'; sl.min = 0; sl.max = 2; sl.step = .05;
+  sl.value = srcs.get(id)?.g.gain.value ?? 1; sl.title = 'Volume';
+  sl.oninput = () => { const s = srcs.get(id); if (s) s.g.gain.value = +sl.value; };
+  cb.onchange = async () => {
+    try {
+      if (!cb.checked) return unlink(id);
+      if (id === 'screen') link(id, screen.audio);
+      else {
+        const p = $('proc').checked;
+        link(id, await navigator.mediaDevices.getUserMedia({ audio: {
+          deviceId: { exact: id }, channelCount: 2, echoCancellation: p, noiseSuppression: p, autoGainControl: p } }));
+      }
+      srcs.get(id).g.gain.value = +sl.value;
+    } catch (e) { cb.checked = false; fail(e); }
+  };
+  r.append(cb, lb, sl); box.append(r);
+}
+$('all').onclick = async () => {                        // liga tudo; se já estiver tudo ligado, desliga tudo
+  const cbs = [...$('srcs').querySelectorAll('input[type=checkbox]:not(:disabled)')];
+  const all = cbs.every(c => c.checked);
+  for (const c of cbs) if (c.checked === all) { c.checked = !all; await c.onchange(); }
+};
+
+/* ---------- compartilhar tela e câmera ---------- */
+$('scr').onclick = async () => {
+  if (screen) return stopScreen();
+  try {
+    const s = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 30 },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      systemAudio: 'include', windowAudio: 'system', selfBrowserSurface: 'exclude' });
+    const v = s.getVideoTracks()[0], a = s.getAudioTracks();
+    v.contentHint = 'motion'; v.onended = stopScreen;
+    await room.localParticipant.publishTrack(v, {
+      source: Track.Source.ScreenShare, name: 'tela', videoEncoding: { maxBitrate: 6e6, maxFramerate: 30 } });
+    screen = { v, audio: a.length ? new MediaStream(a) : null };
+    if (screen.audio) link('screen', screen.audio);
+    $('scr').textContent = 'Parar tela'; $('scr').className = 'live';
+    renderRows();
+  } catch (e) { if (e.name !== 'NotAllowedError') fail(e); }
+};
+async function stopScreen() {
+  if (!screen) return;
+  const s = screen; screen = null; unlink('screen');
+  try { await room.localParticipant.unpublishTrack(s.v); } catch {}
+  s.v.stop(); s.audio?.getTracks().forEach(t => t.stop());
+  $('scr').textContent = 'Compartilhar tela'; $('scr').className = '';
+  renderRows();
+}
+$('cam').onclick = async () => {
+  const on = !room.localParticipant.isCameraEnabled;
+  try {
+    await room.localParticipant.setCameraEnabled(on, { resolution: { width: 1280, height: 720, frameRate: 30 } });
+    $('cam').textContent = on ? 'Desligar câmera' : 'Ligar câmera'; $('cam').className = on ? 'on' : '';
+  } catch (e) { fail(e); }
+};
+
+/* ---------- janela flutuante (sempre no topo) ---------- */
+$('fl').onclick = async () => {
+  if (pip) return pip.close();
+  if (!('documentPictureInPicture' in window)) return alert('A janela flutuante precisa do Chrome ou Edge 116 ou mais novo.');
+  pip = await documentPictureInPicture.requestWindow({ width: 480, height: 680 });
+  pip.document.head.append(document.querySelector('style').cloneNode(true));
+  pip.document.body.append(app); ph.hidden = false;
+  pip.addEventListener('pagehide', () => { document.body.prepend(app); ph.hidden = true; pip = null; });
+};
+</script>
+</body>
+</html>
