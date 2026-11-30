@@ -24,8 +24,8 @@ small,#why,#note,#empty{color:var(--mu)}
 .bezel::after{content:"";position:absolute;right:22px;bottom:3px;width:5px;height:5px;border-radius:50%;background:var(--ac);box-shadow:0 0 7px #45d6c588}
 .glass{position:relative;isolation:isolate;flex:1;display:flex;min-height:0;overflow:hidden;border:1px solid #ffffff12;border-radius:9px;background:#0d1015;box-shadow:inset 0 0 34px #45d6c50b}
 .glass::after{content:"";position:absolute;z-index:2;inset:0;pointer-events:none;background:linear-gradient(118deg,#ffffff08,transparent 27%);opacity:.65}
-#join{max-width:390px;margin:12vh auto 0;padding:0 14px}
-#join .bezel{height:100%}
+#join{position:relative;width:min(390px,calc(100% - 28px));margin:10vh auto 64px;padding:10px}
+#join::before{content:"";position:absolute;left:50%;top:100%;width:150px;height:46px;transform:translateX(-50%);background:linear-gradient(#2a2e36,#1a1d22) center top/32% 72% no-repeat,linear-gradient(#353a43,#1a1d22) center bottom/100% 28% no-repeat;border-radius:0 0 40px 40px/0 0 12px 12px}
 #join .glass{flex-direction:column;gap:11px;padding:24px}
 #join h1{margin:0;font-size:26px;letter-spacing:-.04em}
 #room{display:none;grid-template-columns:285px minmax(0,1fr);height:100vh;min-height:540px}
@@ -53,6 +53,26 @@ main{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;paddin
 #why{padding:9px 12px;margin:0;border:1px solid #d5a34b55;border-radius:8px;background:#8d672019;color:#f0d49a}
 #note{padding:9px 12px;margin:0;border-radius:8px;background:#15181e}
 #ph{padding:20px;text-align:center;color:var(--mu)}
+/* toque de monitor: tudo bem sutil, sem cobrir texto, vídeo ou controles */
+#monitor[data-signal=off]::after{background:#e3a43c;box-shadow:0 0 7px #e3a43c88}
+#empty{flex-direction:column;gap:12px;font-size:13px}
+#empty::before{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,#ffffff06 0 1px,transparent 1px 3px)}
+#empty .bars{width:min(240px,55%);height:22px;border-radius:3px;opacity:.2;background:linear-gradient(90deg,#e8e8e8 0 14.3%,#e0d84a 0 28.6%,#4ad8e0 0 42.9%,#4ae06a 0 57.1%,#d84ae0 0 71.4%,#e04a4a 0 85.7%,#4a5ae0 0)}
+#empty b{font:600 12px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.24em;color:#cfd5de}
+#note{font:12.5px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;color:#cfd5de;border-left:3px solid var(--ac)}
+#dock button{position:relative;padding:9px 14px 9px 31px;border-color:#ffffff1c;background:linear-gradient(#444b57,#343a44);box-shadow:0 2px 0 #0008,inset 0 1px 0 #ffffff1f;transition:transform .08s,box-shadow .08s,background .15s}
+#dock button::before{content:"";position:absolute;left:13px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:#262a31;box-shadow:inset 0 1px 1px #000a}
+#dock button:active:not(:disabled){transform:translateY(2px);box-shadow:0 0 0 #0008,inset 0 1px 0 #ffffff12}
+#dock button.on,#dock button.live{background:linear-gradient(#3a424e,#2d333c);color:var(--tx)}
+#dock button.on{border-color:#45d6c577}#dock button.live{border-color:#ed596488}
+#dock button.on::before{background:var(--ac);box-shadow:0 0 8px var(--ac)}
+#dock button.live::before{background:var(--live);box-shadow:0 0 8px var(--live)}
+#dock button.danger{background:linear-gradient(#b13b49,#8e2d39);border-color:#ffffff22}
+#dock button.danger,#dock #out{padding-left:14px}#dock button.danger::before,#dock #out::before{display:none}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes boot{0%{opacity:0;filter:brightness(.3)}40%{opacity:1;filter:brightness(1.7)}100%{opacity:1;filter:none}}
+ #join .glass,#monitor .glass{animation:boot .55s ease-out}
+}
 @media(max-width:760px){
  #room{grid-template-columns:1fr;height:auto;min-height:100vh}
  #side{order:2;border-right:0;border-top:1px solid var(--line)}
@@ -89,8 +109,8 @@ main{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;paddin
       </section>
     </aside>
     <main>
-      <div id="monitor" class="bezel"><div class="glass">
-        <div id="grid"></div><div id="empty">Ninguém está transmitindo. Compartilhe sua tela ou ligue a câmera.</div>
+      <div id="monitor" class="bezel" data-signal="off"><div class="glass">
+        <div id="grid"></div><div id="empty"><span class="bars"></span><b>SEM SINAL</b><span>Ninguém está transmitindo. Compartilhe sua tela ou ligue a câmera.</span></div>
       </div></div>
       <p id="why" hidden></p><p id="note" hidden></p>
       <div id="dock">
@@ -145,7 +165,9 @@ const q = new URLSearchParams(location.search);
 $('code').value = q.get('sala') || '';
 const loginError = q.get('erro');
 if (loginError) $('err').textContent = loginError;
-fetch('/me').then(r => r.ok ? r.json() : Promise.reject()).then(m => $('who').textContent = 'Você está usando o TelaZ como ' + m.name).catch(() => location.reload());
+fetch('/me').then(r => { if (r.status === 401) { location.reload(); return null; } return r.ok ? r.json() : Promise.reject(); })
+  .then(m => { if (m) $('who').textContent = 'Você está usando o TelaZ como ' + m.name; })
+  .catch(() => { $('who').textContent = 'Não consegui confirmar sua sessão. Atualize a página.'; });
 const authed = r => { if (r.status === 401) { location.reload(); throw new Error('Sessão expirada.'); } return r; };
 
 $('make').onclick = async () => {
@@ -173,7 +195,10 @@ async function join(code) {
     app.dataset.code = code; $('rc').textContent = code; $('end').hidden = !j.owner;
     $('join').style.display = 'none'; $('room').style.display = 'grid';
     renderModes(); await loadDevices();
-  } catch (e) { $('err').textContent = 'Erro: ' + (e.message || e); }
+  } catch (e) {
+    if (room) { room.removeAllListeners?.(RoomEvent.Disconnected); try { await room.disconnect(); } catch {} room = null; }
+    $('err').textContent = 'Erro: ' + (e.message || e);
+  }
 }
 $('out').onclick = () => room?.disconnect();
 $('end').onclick = async () => {
@@ -187,14 +212,15 @@ $('copy').onclick = async () => {
   catch (e) { fail(e); }
 };
 
+const signal = () => { $('monitor').dataset.signal = $('grid').children.length ? 'on' : 'off'; };
 function add(t, pub, p) {
   if (t.kind === 'audio') { if (!p.isLocal) sound.append(t.attach()); return; }
   const d = document.createElement('div'); d.className = 'tile'; d.id = 't' + pub.trackSid;
   const v = t.attach(); v.autoplay = true; v.playsInline = true;
   const l = document.createElement('span'); l.textContent = p.name + (pub.source === Track.Source.ScreenShare ? ' · tela' : ' · câmera');
-  d.append(v, l); d.ondblclick = () => d.requestFullscreen?.(); $('grid').append(d);
+  d.append(v, l); d.ondblclick = () => d.requestFullscreen?.(); $('grid').append(d); signal();
 }
-function del(t, pub) { t?.detach()?.forEach(e => e.remove()); $('t' + pub.trackSid)?.remove(); }
+function del(t, pub) { t?.detach()?.forEach(e => e.remove()); $('t' + pub.trackSid)?.remove(); signal(); }
 
 const MODES = { none: 'Sem áudio', tab: 'Áudio de uma aba', sys: 'Áudio do sistema inteiro' };
 const HINTS = {
@@ -240,7 +266,7 @@ async function captureMicrophone(deviceId) {
     echoCancellation: { ideal: filters },
     noiseSuppression: { ideal: filters },
     autoGainControl: { ideal: filters },
-    channelCount: { ideal: 1 }
+    channelCount: { ideal: 2 }
   };
   if (deviceId && deviceId !== DEFAULT_MIC) audio.deviceId = { exact: deviceId };
   try {
@@ -418,7 +444,9 @@ function row(box, id, label) {
 }
 
 $('all').onclick = async () => {
-  const checkboxes = [...$('srcs').querySelectorAll('input[type=checkbox]:not(:disabled)')];
+  // O microfone padrão já é um dos dispositivos listados: fica de fora para não captar o mesmo som duas vezes.
+  const checkboxes = [...$('srcs').querySelectorAll('input[type=checkbox]:not(:disabled)')]
+    .filter(item => !(devs.length && item.id === 'src-' + DEFAULT_MIC));
   const turnOn = checkboxes.length > 0 && !checkboxes.every(item => item.checked);
   for (const checkbox of checkboxes) {
     if (checkbox.checked !== turnOn) {
@@ -426,6 +454,8 @@ $('all').onclick = async () => {
       await checkbox.onchange();
     }
   }
+  const standard = $('src-' + DEFAULT_MIC);
+  if (turnOn && devs.length && standard?.checked) { standard.checked = false; await standard.onchange(); }
 };
 
 $('scr').onclick = async () => {
@@ -435,7 +465,7 @@ $('scr').onclick = async () => {
   try {
     const stream = await md.getDisplayMedia({
       video: { frameRate: 30 }, audio: m === 'none' ? false : raw,
-      systemAudio: m === 'sys' ? 'include' : 'exclude', windowAudio: m === 'tab' ? 'system' : 'exclude',
+      systemAudio: m === 'sys' ? 'include' : 'exclude', windowAudio: m === 'sys' ? 'system' : 'exclude',
       selfBrowserSurface: 'exclude', surfaceSwitching: 'include'
     });
     const v = stream.getVideoTracks()[0], a = stream.getAudioTracks();
@@ -470,8 +500,8 @@ $('fl').onclick = async () => {
   if (!('documentPictureInPicture' in window)) return say('A janela flutuante precisa do Chrome ou do Edge 116 ou mais novo, no computador.');
   try {
     pip = await documentPictureInPicture.requestWindow({ width: 480, height: 680 });
-    pip.document.head.append(document.querySelector('style').cloneNode(true)); pip.document.body.append(app); ph.hidden = false;
-    pip.addEventListener('pagehide', () => { document.body.prepend(app); ph.hidden = true; pip = null; });
+    pip.document.head.append(document.querySelector('style').cloneNode(true)); pip.document.body.append(app); ph.hidden = false; $('fl').classList.add('on');
+    pip.addEventListener('pagehide', () => { document.body.prepend(app); ph.hidden = true; pip = null; $('fl').classList.remove('on'); });
   } catch (e) { fail(e); }
 };
 </script>
