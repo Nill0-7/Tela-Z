@@ -14,6 +14,7 @@ const SESSION_SECRET = E.SESSION_SECRET || SECRET || '';
 const HOURS = Math.max(1, Number(E.ROOM_HOURS || 12));
 const MAX_ROOMS = Math.max(1, Number(E.MAX_ROOMS || 30));
 const MAX_MEMBERS = Math.max(2, Number(E.MAX_MEMBERS || 25));
+const MAX_PER_USER = Math.max(1, Number(E.MAX_ROOMS_PER_USER || 3));
 const SESSION_MS = 7 * 864e5;
 
 if (!KEY || !SECRET || !WS) console.warn('Faltam LIVEKIT_URL, LIVEKIT_API_KEY ou LIVEKIT_API_SECRET.');
@@ -73,6 +74,7 @@ const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 function createRoom(owner) {
   sweepExpiredRooms();
   if (rooms.size >= MAX_ROOMS) throw new Error('Há salas demais abertas agora. Tente de novo em alguns minutos.');
+  if ([...rooms.values()].filter(room => room.owner === owner).length >= MAX_PER_USER) throw new Error('Você já tem salas abertas demais. Encerre uma antes de criar outra.');
   let code;
   do {
     code = Array.from(crypto.randomBytes(8), byte => ALPHABET[byte % ALPHABET.length]).join('');
@@ -93,6 +95,17 @@ function closeRoom(code) {
     },
     body: JSON.stringify({ room: code })
   }).catch(error => console.warn('Não consegui fechar a sala no LiveKit:', error.message));
+}
+// Quantas pessoas estão de fato na sala agora (consulta o LiveKit). Devolve null se não conseguir saber.
+async function liveCount(code) {
+  try {
+    const response = await fetch(`${WS.replace(/^ws/, 'http')}/twirp/livekit.RoomService/ListParticipants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${liveKitToken({ roomAdmin: true, room: code }, 'servidor')}` },
+      body: JSON.stringify({ room: code })
+    });
+    return response.ok ? ((await response.json()).participants || []).length : null;
+  } catch { return null; }
 }
 function sweepExpiredRooms() {
   for (const [code, room] of rooms) {
@@ -148,7 +161,7 @@ const sendPage = (res, file) => fs.readFile(path.join(__dirname, 'public', file)
 });
 const cleanRoomCode = value => String(value || '').replace(/[^\w-]/g, '').slice(0, 40).toLowerCase();
 
-const server = http.createServer(async (req, res) => {
+async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const route = url.pathname;
   const isPost = req.method === 'POST';
@@ -210,8 +223,11 @@ const server = http.createServer(async (req, res) => {
     if (route === '/token' && req.method === 'GET') {
       if (!KEY || !SECRET || !WS) return sendJson(res, 503, { error: 'O serviço de transmissão não está configurado.' });
       if (!room || room.expires < Date.now()) return sendJson(res, 404, { error: 'Código inválido ou sala encerrada.' });
+      // members guarda quem já pediu entrada, mas ninguém sai dessa lista. Por isso, ao chegar no limite,
+      // confere no LiveKit quantas pessoas estão dentro de verdade antes de dizer que a sala está cheia.
       if (!room.members.has(session.id) && room.members.size >= MAX_MEMBERS) {
-        return sendJson(res, 403, { error: 'A sala está cheia.' });
+        const live = await liveCount(code);
+        if (live !== null && live >= MAX_MEMBERS) return sendJson(res, 403, { error: 'A sala está cheia.' });
       }
       room.members.set(session.id, session.name);
       const token = liveKitToken({
@@ -227,6 +243,14 @@ const server = http.createServer(async (req, res) => {
 
   if (route === '/login') return sendPage(res, 'login.html');
   sendPage(res, session ? 'index.html' : 'login.html');
-});
+}
+
+// Qualquer erro inesperado vira uma resposta 500 em vez de derrubar o servidor inteiro.
+const server = http.createServer((req, res) => handle(req, res).catch(error => {
+  console.warn('Erro inesperado:', error.message);
+  if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ error: 'Erro interno do servidor.' }));
+}));
+process.on('unhandledRejection', error => console.warn('Falha não tratada:', error?.message || error));
 
 server.listen(PORT, () => console.log(`TelaZ iniciado na porta ${PORT}.`));
