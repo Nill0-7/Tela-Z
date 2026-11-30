@@ -20,6 +20,13 @@ button{padding:11px 14px;border:0;border-radius:7px;background:#45d6c5;color:#08
 button:disabled{opacity:.5;cursor:wait}
 small{color:#aab2bf}
 #error{min-height:20px;color:#ff929b}
+.monitor{position:relative;margin-bottom:64px}
+.monitor::before{content:"";position:absolute;left:50%;top:100%;width:150px;height:46px;transform:translateX(-50%);background:linear-gradient(#2a2e36,#1a1d22) center top/32% 72% no-repeat,linear-gradient(#353a43,#1a1d22) center bottom/100% 28% no-repeat;border-radius:0 0 40px 40px/0 0 12px 12px}
+.monitor::after{content:"";position:absolute;right:22px;bottom:3px;width:5px;height:5px;border-radius:50%;background:#45d6c5;box-shadow:0 0 7px #45d6c588}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes boot{0%{opacity:0;filter:brightness(.3)}40%{opacity:1;filter:brightness(1.7)}100%{opacity:1;filter:none}}
+ .screen{animation:boot .55s ease-out}
+}
 input:focus-visible,button:focus-visible{outline:2px solid #45d6c5;outline-offset:2px}
 </style>
 </head>
